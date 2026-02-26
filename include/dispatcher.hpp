@@ -14,8 +14,11 @@
 // limitations under the License.
 
 #include <boost/asio.hpp>
+#include <boost/asio/deadline_timer.hpp>
 #include <boost/date_time/posix_time/posix_time.hpp>
 #include <boost/fiber/all.hpp>
+#include <boost/fiber/operations.hpp>
+#include <boost/fiber/scheduler.hpp>
 #include <boost/optional.hpp>
 #include <boost/signals2.hpp>
 #include <functional>
@@ -114,7 +117,7 @@ struct DispatcherException : std::exception {};
 template <typename FuncSignature>
 class NoHandler : public DispatcherException {
   public:
-    const char *what() const noexcept override
+    const char* what() const noexcept override
     {
         static std::string message =
             "No handler were found for FuncSignature: " + std::string(typeid(FuncSignature).name());
@@ -125,7 +128,7 @@ class NoHandler : public DispatcherException {
 namespace internal {
 
 template <typename FuncSignature, typename func_type>
-func_type &GetFunction()
+func_type& GetFunction()
 {
     static func_type function;
     return function;
@@ -134,7 +137,7 @@ func_type &GetFunction()
 template <typename FuncSignature>
 struct FunctionDispatcher {
     template <typename Callable>
-    static void attach(Callable &&callable)
+    static void attach(Callable&& callable)
     {
         GetFunction<FuncSignature, func_type>() = std::forward<Callable>(callable);
     }
@@ -145,11 +148,11 @@ struct FunctionDispatcher {
     }
 
     template <typename... Args>
-    static auto call(Args &&...args)
+    static auto call(Args&&... args)
     {
         try {
             return GetFunction<FuncSignature, func_type>()(std::forward<Args>(args)...);
-        } catch (const std::bad_function_call &) {
+        } catch (const std::bad_function_call&) {
             throw NoHandler<FuncSignature>{};
         }
     }
@@ -173,15 +176,15 @@ class MemoryPool {
             std::free(memory_block);
         }
     }
-    MemoryPool(const MemoryPool &) = delete;
-    MemoryPool(MemoryPool &&) = delete;
-    MemoryPool &operator=(const MemoryPool &) = delete;
-    MemoryPool &operator=(MemoryPool &&) = delete;
+    MemoryPool(const MemoryPool&) = delete;
+    MemoryPool(MemoryPool&&) = delete;
+    MemoryPool& operator=(const MemoryPool&) = delete;
+    MemoryPool& operator=(MemoryPool&&) = delete;
 
-    void *allocate()
+    void* allocate()
     {
         if (allocated_blocks_.empty()) {
-            void *memory = std::malloc(size_);
+            void* memory = std::malloc(size_);
             if (!memory) {
                 throw std::bad_alloc();
             }
@@ -191,7 +194,7 @@ class MemoryPool {
         allocated_blocks_.pop();
         return memory;
     }
-    void free(void *memory_block)
+    void free(void* memory_block)
     {
         allocated_blocks_.push(memory_block);
     }
@@ -203,10 +206,10 @@ class MemoryPool {
 
   private:
     std::size_t size_;
-    std::queue<void *> allocated_blocks_;
+    std::queue<void*> allocated_blocks_;
 };
 
-inline MemoryPool &GetMemoryPool()
+inline MemoryPool& GetMemoryPool()
 {
     thread_local MemoryPool memory_pool{30000};
     return memory_pool;
@@ -222,15 +225,15 @@ class CustomStackAllocator {
     {
         boost::context::stack_context sctx;
         sctx.size = GetMemoryPool().get_size();
-        sctx.sp = static_cast<char *>(GetMemoryPool().allocate()) + sctx.size;
+        sctx.sp = static_cast<char*>(GetMemoryPool().allocate()) + sctx.size;
         return sctx;
     }
 
-    void deallocate(boost::context::stack_context &sctx)
+    void deallocate(boost::context::stack_context& sctx)
     {
         BOOST_ASSERT(sctx.sp);
 
-        void *vp = static_cast<char *>(sctx.sp) - sctx.size;
+        void* vp = static_cast<char*>(sctx.sp) - sctx.size;
         GetMemoryPool().free(vp);
     }
 };
@@ -239,8 +242,7 @@ template <typename Network>
 class EventLoop {
   public:
     EventLoop()
-        : work_guard_{boost::asio::make_work_guard(io_context_)},
-          work_thread_{[this] {
+        : work_guard_{boost::asio::make_work_guard(io_context_)}, work_thread_{[this] {
               while (!stopped_) {
                   io_context_.run_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(10));
                   boost::this_fiber::yield();
@@ -253,13 +255,13 @@ class EventLoop {
         Stop();
     }
 
-    EventLoop(const EventLoop &) = delete;
-    EventLoop(EventLoop &&) = delete;
-    EventLoop &operator=(const EventLoop &) = delete;
-    EventLoop &operator=(EventLoop &&) = delete;
+    EventLoop(const EventLoop&) = delete;
+    EventLoop(EventLoop&&) = delete;
+    EventLoop& operator=(const EventLoop&) = delete;
+    EventLoop& operator=(EventLoop&&) = delete;
 
     template <typename T>
-    void Post(T &&task)
+    void Post(T&& task)
     {
         boost::asio::post(io_context_, [this, task = std::forward<T>(task)]() mutable {
             boost::fibers::fiber(boost::fibers::launch::dispatch, std::allocator_arg, CustomStackAllocator{},
@@ -277,14 +279,14 @@ class EventLoop {
         if (work_thread_.joinable()) {
             work_thread_.join();
         }
-        for (auto &thread : additional_work_threads_) {
+        for (auto& thread : additional_work_threads_) {
             if (thread.joinable()) {
                 thread.join();
             }
         }
     }
 
-    boost::asio::io_context &GetIOContext()
+    boost::asio::io_context& GetIOContext()
     {
         return io_context_;
     }
@@ -299,27 +301,27 @@ class EventLoop {
 };
 
 template <typename Network = Default>
-EventLoop<Network> &getEventLoop()
+EventLoop<Network>& getEventLoop()
 {
     static EventLoop<Network> event_loop;
     return event_loop;
 }
 
 template <typename F, typename Tuple, std::size_t... Is>
-auto call_with_tuple(F &&f, Tuple &&t, std::index_sequence<Is...>)
+auto call_with_tuple(F&& f, Tuple&& t, std::index_sequence<Is...>)
 {
     return f(std::get<Is>(std::forward<Tuple>(t))...);
 }
 
 template <typename F, typename Tuple>
-auto call_with_tuple(F &&f, Tuple &&t)
+auto call_with_tuple(F&& f, Tuple&& t)
 {
     constexpr auto size = std::tuple_size<std::decay_t<Tuple>>::value;
     return call_with_tuple(std::forward<F>(f), std::forward<Tuple>(t), std::make_index_sequence<size>{});
 }
 
 template <typename EventSignature, typename Network, typename signal_type>
-signal_type &GetSignal()
+signal_type& GetSignal()
 {
     static signal_type signal;
     return signal;
@@ -328,13 +330,13 @@ signal_type &GetSignal()
 template <typename EventSignature, typename Network = internal::Default>
 struct EventDispatcher {
     template <typename Callable>
-    static boost::signals2::connection subscribe(Callable &&callable)
+    static boost::signals2::connection subscribe(Callable&& callable)
     {
         return GetSignal<EventSignature, Network, signal_type>().connect(std::forward<Callable>(callable));
     }
 
     template <typename... Parameters>
-    static void publish(Parameters &&...parameters)
+    static void publish(Parameters&&... parameters)
     {
         auto parametersTuple = std::make_tuple(std::forward<Parameters>(parameters)...);
         getEventLoop<Network>().Post([parametersTuple = std::move(parametersTuple)]() mutable {
@@ -348,7 +350,7 @@ struct EventDispatcher {
     using signal_type = typename SignalFromTuple<parameters_t>::type;
 };
 
-inline boost::optional<boost::asio::deadline_timer::traits_type::time_type> &Now()
+inline boost::optional<boost::asio::deadline_timer::traits_type::time_type>& Now()
 {
     static boost::optional<boost::asio::deadline_timer::traits_type::time_type> now;
     return now;
@@ -379,7 +381,7 @@ struct MockableClock {
     }
 
     template <typename Duration>
-    static void advance_time(Duration &&d)
+    static void advance_time(Duration&& d)
     {
         if (!Now()) {
             return;
@@ -410,7 +412,7 @@ struct MockableClock {
         return d < boost::posix_time::milliseconds(1) ? d : boost::posix_time::milliseconds(1);
     }
 
-    static boost::posix_time::ptime chrono_to_ptime(const std::chrono::system_clock::time_point &tp)
+    static boost::posix_time::ptime chrono_to_ptime(const std::chrono::system_clock::time_point& tp)
     {
         auto duration = tp.time_since_epoch();
         auto seconds = std::chrono::duration_cast<std::chrono::seconds>(duration);
@@ -447,7 +449,7 @@ struct MockableClock {
  * @endcode
  */
 template <typename FuncSignature, typename Callable>
-void attach(Callable &&callable)
+void attach(Callable&& callable)
 {
     static_assert(
         std::is_same<typename internal::FunctionDispatcher<FuncSignature>::return_t,
@@ -497,7 +499,7 @@ void detach()
  * @endcode
  */
 template <typename FuncSignature, typename... Args>
-auto call(Args &&...args)
+auto call(Args&&... args)
 {
     return internal::FunctionDispatcher<FuncSignature>::call(std::forward<Args>(args)...);
 }
@@ -533,7 +535,7 @@ auto call(Args &&...args)
  * @endcode
  */
 template <typename FuncSignature, typename Network = internal::Default, typename... Args>
-auto async_call(Args &&...args)
+auto async_call(Args&&... args)
 {
     boost::fibers::promise<typename internal::FunctionDispatcher<FuncSignature>::return_t> promise;
     auto future = promise.get_future();
@@ -572,7 +574,7 @@ auto async_call(Args &&...args)
  * @endcode
  */
 template <typename EventSignature, typename Network = internal::Default, typename Callable>
-boost::signals2::connection subscribe(Callable &&callable)
+boost::signals2::connection subscribe(Callable&& callable)
 {
     return internal::EventDispatcher<EventSignature, Network>::subscribe(std::forward<Callable>(callable));
 }
@@ -641,14 +643,14 @@ boost::fibers::future<std::nullptr_t> expect()
  * @endcode
  */
 template <typename EventSignature, typename Network = internal::Default, typename Callable>
-boost::fibers::future<std::nullptr_t> expect(Callable &&callable)
+boost::fibers::future<std::nullptr_t> expect(Callable&& callable)
 {
     auto promise = std::make_shared<boost::fibers::promise<std::nullptr_t>>();
     auto future = promise->get_future();
 
     auto connection = std::make_shared<boost::signals2::connection>();
     *connection = internal::EventDispatcher<EventSignature, Network>::subscribe(
-        [promise, callable = std::forward<Callable>(callable), connection](auto &&...parameters) mutable {
+        [promise, callable = std::forward<Callable>(callable), connection](auto&&... parameters) mutable {
             connection->disconnect();
             callable(std::forward<decltype(parameters)>(parameters)...);
             promise->set_value({});
@@ -682,7 +684,7 @@ boost::fibers::future<std::nullptr_t> expect(Callable &&callable)
  * @endcode
  */
 template <typename EventSignature, typename Network = internal::Default, typename... Parameters>
-void publish(Parameters &&...parameters)
+void publish(Parameters&&... parameters)
 {
     internal::EventDispatcher<EventSignature, Network>::publish(std::forward<Parameters>(parameters)...);
 }
@@ -705,7 +707,7 @@ void publish(Parameters &&...parameters)
  * @endcode
  */
 template <typename Network = internal::Default, typename T>
-void post(T &&task)
+void post(T&& task)
 {
     internal::getEventLoop<Network>().Post(std::forward<T>(task));
 }
@@ -785,11 +787,11 @@ class Timer {
      * @endcode
      */
     template <typename Duration, typename Callback>
-    void DoIn(Duration duration, Callback &&callback)
+    void DoIn(Duration duration, Callback&& callback)
     {
         timer_.expires_from_now(
             boost::posix_time::milliseconds(std::chrono::duration_cast<std::chrono::milliseconds>(duration).count()));
-        timer_.async_wait([callback = std::forward<Callback>(callback)](const boost::system::error_code &ec) mutable {
+        timer_.async_wait([callback = std::forward<Callback>(callback)](const boost::system::error_code& ec) mutable {
             if (ec != boost::asio::error::operation_aborted) {
                 internal::getEventLoop<Network>().Post(std::forward<Callback>(callback));
             }
@@ -815,12 +817,12 @@ class Timer {
      * @endcode
      */
     template <typename Duration, typename Callback>
-    void DoEvery(Duration duration, Callback &&callback)
+    void DoEvery(Duration duration, Callback&& callback)
     {
         timer_.expires_from_now(
             boost::posix_time::milliseconds(std::chrono::duration_cast<std::chrono::milliseconds>(duration).count()));
         timer_.async_wait(
-            [this, callback = std::forward<Callback>(callback), duration](const boost::system::error_code &ec) mutable {
+            [this, callback = std::forward<Callback>(callback), duration](const boost::system::error_code& ec) mutable {
                 if (ec != boost::asio::error::operation_aborted) {
                     internal::getEventLoop<Network>().Post(callback);
                     DoEvery(duration, std::forward<Callback>(callback));
