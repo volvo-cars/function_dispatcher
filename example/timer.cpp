@@ -33,14 +33,25 @@ void printTime(std::string message, int i)
               << std::setfill('0') << std::setw(3) << now_ms.count() << std::endl;
 }
 
-bool TestWait(int i)
+bool TestWait2(int i)
 {
-    printTime(" started ", i);
-    boost::fibers::promise<bool> hello;
+    printTime(" 2 started ", i);
+    dispatcher::promise<bool> hello;
 
     auto future = hello.get_future();
-    future.wait_for(std::chrono::seconds(2));
-    printTime(" ended ", i);
+    future.wait_for(std::chrono::milliseconds(50));
+    printTime(" 2 ended ", i);
+    return true;
+}
+
+bool TestWait(int i)
+{
+    printTime(" 1 started ", i);
+    dispatcher::promise<bool> hello;
+
+    auto future = hello.get_future();
+    future.wait_for(std::chrono::milliseconds(200));
+    printTime(" 1 ended ", i);
     return true;
 }
 
@@ -48,6 +59,9 @@ int main(int argc, char** argv)
 {
     dispatcher::DefaultTimer timer;
     int i = 0;
-    timer.DoEvery(std::chrono::milliseconds(500), [&] { bool b = TestWait(i++); });
-    std::this_thread::sleep_for(std::chrono::seconds{6000});
+    timer.DoEvery(std::chrono::milliseconds(1000), [&] { bool b = TestWait(i++); });
+    dispatcher::DefaultTimer timer2;
+    int j = 0;
+    timer2.DoEvery(std::chrono::milliseconds(100), [&] { bool b = TestWait2(j++); });
+    std::this_thread::sleep_for(std::chrono::seconds{3});
 }
