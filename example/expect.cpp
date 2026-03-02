@@ -17,16 +17,24 @@ struct AnEvent {
     using parameters_t = std::tuple<std::string>;
 };
 
+struct OtherNetwork {};
+
+struct AnotherNetwork {};
+
 int main()
 {
-    dispatcher::post([] {
-        auto future = dispatcher::expect<AnEvent>();
-        auto future_2 = dispatcher::expect<AnEvent>([](auto s) { std::cout << s << std::endl; });
+    dispatcher::post<OtherNetwork>([] {
+        auto future = dispatcher::expect<AnEvent>(
+
+            [](auto s) { std::cout << "Received an event on DefaultNetwork: " << s << std::endl; });
+        auto future_2 = dispatcher::expect<AnEvent, AnotherNetwork>(
+            [](auto s) { std::cout << "Received an event on AnotherNetwork: " << s << std::endl; });
         dispatcher::publish<AnEvent>("Hello world");
         // Will block until event is received
         future.wait();
-        // The subscribtion are fullfilled when the event is done
-        dispatcher::publish<AnEvent>("Hello world");
+        dispatcher::publish<AnEvent, AnotherNetwork>("Hello world for the second time");
+        future_2.wait();
+        std::cout << "All expectation done" << std::endl;
     });
     std::this_thread::sleep_for(std::chrono::seconds{1});
 }

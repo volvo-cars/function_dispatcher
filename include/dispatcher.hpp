@@ -15,19 +15,32 @@
 
 #include <boost/asio.hpp>
 #include <boost/asio/deadline_timer.hpp>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/post.hpp>
+#include <boost/asio/steady_timer.hpp>
 #include <boost/date_time/posix_time/posix_time.hpp>
+#include <boost/date_time/posix_time/posix_time_duration.hpp>
+#include <boost/fiber/algo/algorithm.hpp>
 #include <boost/fiber/all.hpp>
+#include <boost/fiber/condition_variable.hpp>
+#include <boost/fiber/context.hpp>
+#include <boost/fiber/future/future.hpp>
+#include <boost/fiber/future/future_status.hpp>
+#include <boost/fiber/future/promise.hpp>
+#include <boost/fiber/mutex.hpp>
 #include <boost/fiber/operations.hpp>
 #include <boost/fiber/scheduler.hpp>
 #include <boost/optional.hpp>
 #include <boost/signals2.hpp>
+#include <boost/system/detail/error_code.hpp>
+#include <chrono>
+#include <cstddef>
 #include <functional>
 #include <queue>
 #include <thread>
 #include <tuple>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace dispatcher {
 namespace internal {
@@ -238,14 +251,19 @@ class CustomStackAllocator {
     }
 };
 
+inline thread_local boost::asio::io_context* this_io_context;
+
 template <typename Network>
 class EventLoop {
   public:
     EventLoop()
         : work_guard_{boost::asio::make_work_guard(io_context_)}, work_thread_{[this] {
+              this_io_context = &io_context_;
               while (!stopped_) {
-                  io_context_.run_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(10));
-                  boost::this_fiber::yield();
+                  if (boost::fibers::has_ready_fibers()) {
+                      boost::this_fiber::yield();
+                  }
+                  io_context_.run_one();
               }
           }}
     {
@@ -279,11 +297,6 @@ class EventLoop {
         if (work_thread_.joinable()) {
             work_thread_.join();
         }
-        for (auto& thread : additional_work_threads_) {
-            if (thread.joinable()) {
-                thread.join();
-            }
-        }
     }
 
     boost::asio::io_context& GetIOContext()
@@ -295,7 +308,6 @@ class EventLoop {
     boost::asio::io_context io_context_;
     boost::asio::executor_work_guard<decltype(io_context_.get_executor())> work_guard_;
     std::thread work_thread_;
-    std::vector<std::thread> additional_work_threads_;
     std::atomic<bool> stopped_{false};
     MemoryPool memory_pool_{30000};
 };
@@ -387,7 +399,7 @@ struct MockableClock {
             return;
         }
         *Now() = add(*Now(),
-                     boost::posix_time::milliseconds(std::chrono::duration_cast<std::chrono::milliseconds>(d).count()));
+                     boost::posix_time::microseconds(std::chrono::duration_cast<std::chrono::microseconds>(d).count()));
         std::this_thread::sleep_for(std::chrono::microseconds(1100));
     }
 
@@ -505,17 +517,88 @@ auto call(Args&&... args)
 }
 
 /**
+ * @brief A wrapper for a boost fibers that wakes the event loop on wait timeout
+ */
+template <typename ReturnValue>
+class future {
+  public:
+    future(boost::fibers::future<ReturnValue> fibers_future)
+        : fibers_future_(std::move(fibers_future)), timer_(*internal::this_io_context)
+    {
+    }
+
+    ReturnValue get()
+    {
+        return fibers_future_.get();
+    };
+
+    void wait()
+    {
+        fibers_future_.wait();
+    }
+
+    template <typename Rep, typename Period>
+    boost::fibers::future_status wait_for(std::chrono::duration<Rep, Period> const& duration)
+    {
+        timer_.expires_from_now(
+            boost::posix_time::microseconds(std::chrono::duration_cast<std::chrono::microseconds>(duration).count()));
+        timer_.async_wait([](const boost::system::error_code&) { boost::this_fiber::yield(); });
+        return fibers_future_.wait_for(duration);
+    }
+
+    template <typename Clock, typename Duration>
+    boost::fibers::future_status wait_until(std::chrono::time_point<Clock, Duration> const& timeout)
+    {
+        timer_.expires_at(timeout);
+        timer_.async_wait([](const boost::system::error_code&) { boost::this_fiber::yield(); });
+        return fibers_future_.wait_until(timeout);
+    }
+
+  private:
+    boost::fibers::future<ReturnValue> fibers_future_;
+    boost::asio::basic_deadline_timer<boost::posix_time::ptime, internal::MockableClock> timer_;
+};
+
+/**
+ * @brief Wrapper for a boost::fibers::promise.
+ *
+ * On the value being set, it will wake up the event loop
+ */
+template <typename ReturnValue>
+class promise {
+  public:
+    promise() : fibers_promise_(), io_context_(internal::this_io_context)
+    {
+    }
+
+    future<ReturnValue> get_future()
+    {
+        return {fibers_promise_.get_future()};
+    }
+
+    void set_value(ReturnValue&& value)
+    {
+        fibers_promise_.set_value(std::forward<ReturnValue>(value));
+        boost::asio::post(*io_context_, [] { boost::this_fiber::yield(); });
+    }
+
+  private:
+    boost::fibers::promise<ReturnValue> fibers_promise_;
+    boost::asio::io_context* io_context_;
+};
+
+/**
  * @brief Perform an asynchronous function call by its signature with the provided arguments.
  *
  * This function invokes the callable attached to the specified function signature asynchronously.
  * The arguments must match the types defined in the function signature. The function returns a
- * `boost::fibers::future` that can be used to retrieve the result of the callable once it completes.
+ * future that can be used to retrieve the result of the callable once it completes.
  *
  * @tparam FuncSignature The function signature to call.
  * @tparam Network The network type, aka wich EventLoop will handle this (default is `internal::Default`).
  * @tparam Args The types of the arguments to pass to the callable.
  * @param args The arguments to pass to the callable.
- * @return A `boost::fibers::future` containing the return value of the callable.
+ * @return A `dispatcher::future` containing the return value of the callable.
  *
  * @throws NoHandler<FuncSignature> If no callable is attached to the function signature.
  *
@@ -537,7 +620,7 @@ auto call(Args&&... args)
 template <typename FuncSignature, typename Network = internal::Default, typename... Args>
 auto async_call(Args&&... args)
 {
-    boost::fibers::promise<typename internal::FunctionDispatcher<FuncSignature>::return_t> promise;
+    dispatcher::promise<typename internal::FunctionDispatcher<FuncSignature>::return_t> promise;
     auto future = promise.get_future();
 
     using func_type = typename internal::FunctionDispatcher<FuncSignature>::func_type;
@@ -602,9 +685,9 @@ boost::signals2::connection subscribe(Callable&& callable)
  * @endcode
  */
 template <typename EventSignature, typename Network = internal::Default>
-boost::fibers::future<std::nullptr_t> expect()
+dispatcher::future<std::nullptr_t> expect()
 {
-    auto promise = std::make_shared<boost::fibers::promise<std::nullptr_t>>();
+    auto promise = std::make_shared<dispatcher::promise<std::nullptr_t>>();
     auto future = promise->get_future();
 
     auto connection = std::make_shared<boost::signals2::connection>();
@@ -643,9 +726,9 @@ boost::fibers::future<std::nullptr_t> expect()
  * @endcode
  */
 template <typename EventSignature, typename Network = internal::Default, typename Callable>
-boost::fibers::future<std::nullptr_t> expect(Callable&& callable)
+dispatcher::future<std::nullptr_t> expect(Callable&& callable)
 {
-    auto promise = std::make_shared<boost::fibers::promise<std::nullptr_t>>();
+    auto promise = std::make_shared<dispatcher::promise<std::nullptr_t>>();
     auto future = promise->get_future();
 
     auto connection = std::make_shared<boost::signals2::connection>();
@@ -712,28 +795,15 @@ void post(T&& task)
     internal::getEventLoop<Network>().Post(std::forward<T>(task));
 }
 
-/**
- * @brief Set the number of worker threads for the event loop.
- *
- * This function configures the number of worker threads in the event loop associated with the specified network.
- * Worker threads are used to process tasks asynchronously. By default, the event loop runs with a single thread.
- *
- * @tparam Network The network type (default is `internal::Default`).
- * @param thread_count The number of worker threads to set for the event loop.
- *
- * @note The number of threads must be greater than or equal to 1. If the current number of threads is already greater
- * than or equal to the specified thread count, no additional threads will be created, and the event loop configuration
- * remains unchanged.
- *
- * Example:
- * @code
- * dispatcher::set_worker_threads<WorkNetwork>(10); // Set 10 worker threads for the WorkNetwork event loop.
- * @endcode
- */
-template <typename Network = internal::Default>
-void set_worker_threads(int thread_count)
+template <typename Rep, typename Period>
+void sleep_for(std::chrono::duration<Rep, Period> const& timeout_duration)
 {
-    internal::getEventLoop<Network>().SetWorkerThreadsAmount(thread_count);
+    boost::asio::basic_deadline_timer<boost::posix_time::ptime, internal::MockableClock> timer{
+        *internal::this_io_context};
+    timer.expires_from_now(boost::posix_time::microseconds(
+        std::chrono::duration_cast<std::chrono::microseconds>(timeout_duration).count()));
+    timer.async_wait([&](const boost::system::error_code& ec) mutable { boost::this_fiber::yield(); });
+    boost::this_fiber::sleep_for(timeout_duration);
 }
 
 /**
@@ -790,7 +860,7 @@ class Timer {
     void DoIn(Duration duration, Callback&& callback)
     {
         timer_.expires_from_now(
-            boost::posix_time::milliseconds(std::chrono::duration_cast<std::chrono::milliseconds>(duration).count()));
+            boost::posix_time::microseconds(std::chrono::duration_cast<std::chrono::microseconds>(duration).count()));
         timer_.async_wait([callback = std::forward<Callback>(callback)](const boost::system::error_code& ec) mutable {
             if (ec != boost::asio::error::operation_aborted) {
                 internal::getEventLoop<Network>().Post(std::forward<Callback>(callback));
@@ -820,7 +890,7 @@ class Timer {
     void DoEvery(Duration duration, Callback&& callback)
     {
         timer_.expires_from_now(
-            boost::posix_time::milliseconds(std::chrono::duration_cast<std::chrono::milliseconds>(duration).count()));
+            boost::posix_time::microseconds(std::chrono::duration_cast<std::chrono::microseconds>(duration).count()));
         timer_.async_wait(
             [this, callback = std::forward<Callback>(callback), duration](const boost::system::error_code& ec) mutable {
                 if (ec != boost::asio::error::operation_aborted) {

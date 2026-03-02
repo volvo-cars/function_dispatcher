@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.30)
 
 project(function-dispatcher VERSION 0.1.0)
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 17)
 
 option(${PROJECT_NAME}_example "Build examples" ON)
 option(${PROJECT_NAME}_benchmark "Build benchmark" OFF)
@@ -10,6 +10,18 @@ option(${PROJECT_NAME}_test "Build test" ON)
 include(FetchContent)
 
 find_package(Boost 1.87.0 QUIET COMPONENTS asio signals2 fiber)
+
+add_library(${PROJECT_NAME} INTERFACE)
+target_sources(
+  ${PROJECT_NAME}
+  INTERFACE FILE_SET
+            public_headers
+            TYPE
+            HEADERS
+            BASE_DIRS
+            include
+            FILES
+            include/${PROJECT_NAME}.hpp)
 
 if(NOT Boost_FOUND)
   set(FETCHCONTENT_QUIET OFF)
@@ -23,21 +35,11 @@ if(NOT Boost_FOUND)
   FetchContent_MakeAvailable(Boost)
 
   find_package(Boost 1.87.0 REQUIRED COMPONENTS asio signals2 fiber)
+  target_link_libraries(${PROJECT_NAME} INTERFACE Boost::fiber Boost::asio
+                                                  Boost::signals2)
 else()
   message(STATUS "Using installed Boost: ${Boost_DIR}")
 endif()
-
-add_library(${PROJECT_NAME} INTERFACE)
-target_sources(
-  ${PROJECT_NAME}
-  INTERFACE FILE_SET
-            public_headers
-            TYPE
-            HEADERS
-            BASE_DIRS
-            include
-            FILES
-            include/${PROJECT_NAME}.hpp)
 
 include(GNUInstallDirs)
 target_include_directories(

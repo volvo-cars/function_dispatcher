@@ -21,21 +21,21 @@ struct Message {
     {
         std::cout << "Normal constructor called" << std::endl;
     }
-    Message(const Message &other) : message(other.message)
+    Message(const Message& other) : message(other.message)
     {
         std::cout << "Copy constructor called" << std::endl;
     }
-    Message &operator=(const Message &other)
+    Message& operator=(const Message& other)
     {
         message = other.message;
         std::cout << "Copy constructor called" << std::endl;
         return *this;
     }
-    Message(Message &&other) : message(std::move(other.message))
+    Message(Message&& other) : message(std::move(other.message))
     {
         std::cout << "Move constructor called" << std::endl;
     }
-    Message &operator=(Message &&other)
+    Message& operator=(Message&& other)
     {
         message = std::move(other.message);
         std::cout << "Move constructor called" << std::endl;
