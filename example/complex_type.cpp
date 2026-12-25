@@ -28,7 +28,7 @@ struct Message {
     Message &operator=(const Message &other)
     {
         message = other.message;
-        std::cout << "Copy constructor called" << std::endl;
+        std::cout << "Copy assignment operator called" << std::endl;
         return *this;
     }
     Message(Message &&other) : message(std::move(other.message))
@@ -38,7 +38,7 @@ struct Message {
     Message &operator=(Message &&other)
     {
         message = std::move(other.message);
-        std::cout << "Move constructor called" << std::endl;
+        std::cout << "Move assignment operator called" << std::endl;
         return *this;
     }
     ~Message()

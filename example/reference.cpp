@@ -16,7 +16,7 @@
 
 #include "dispatcher.hpp"
 
-// You can call functions and event with references, they will be perfectly forwarded
+// You can call functions and events with references, they will be perfectly forwarded
 
 struct SayHello {
     using args_t = std::tuple<const std::string &>;

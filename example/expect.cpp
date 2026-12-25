@@ -25,7 +25,7 @@ int main()
         dispatcher::publish<AnEvent>("Hello world");
         // Will block until event is received
         future.wait();
-        // The subscribtion are fullfilled when the event is done
+        // The subscriptions are fulfilled when the event is done
         dispatcher::publish<AnEvent>("Hello world");
     });
     std::this_thread::sleep_for(std::chrono::seconds{1});

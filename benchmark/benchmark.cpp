@@ -103,7 +103,7 @@ static void CallManipulateStringDirectly(benchmark::State &state)
 
     for (auto _ : state) {
         bm::DoNotOptimize(objects[0]->ManipulateString(std::string(
-            "Hello this is a long string, really long string. Let's make sure it is too long to be optinized away")));
+            "Hello this is a long string, really long string. Let's make sure it is too long to be optimized away")));
     }
 }
 
@@ -115,7 +115,7 @@ static void CallManipulateStringVirtual(benchmark::State &state)
 
     for (auto _ : state) {
         bm::DoNotOptimize(objects[0]->ManipulateString(std::string(
-            "Hello this is a long string, really long string. Let's make sure it is too long to be optinized away")));
+            "Hello this is a long string, really long string. Let's make sure it is too long to be optimized away")));
     }
 }
 
@@ -132,7 +132,7 @@ static void CallManipulateStringFunctionDispatcher(benchmark::State &state)
     });
     for (auto _ : state) {
         bm::DoNotOptimize(dispatcher::call<ManipulateString>(std::string{
-            "Hello this is a long string, really long string. Let's make sure it is too long to be optinized away"}));
+            "Hello this is a long string, really long string. Let's make sure it is too long to be optimized away"}));
     }
 }
 
@@ -142,7 +142,7 @@ static void CallManipulateStringRefVirtual(benchmark::State &state)
     std::vector<Base *> objects;
     objects.push_back(new Derive());
     const std::string a{
-        "Hello this is a long string, really long string. Let's make sure it is too long to be optinized away"};
+        "Hello this is a long string, really long string. Let's make sure it is too long to be optimized away"};
 
     for (auto _ : state) {
         objects[0]->ManipulateStringRef(a);
@@ -154,7 +154,7 @@ static void CallManipulateStringRefDirectly(benchmark::State &state)
     std::vector<Derive *> objects;
     objects.push_back(new Derive());
     const std::string a{
-        "Hello this is a long string, really long string. Let's make sure it is too long to be optinized away"};
+        "Hello this is a long string, really long string. Let's make sure it is too long to be optimized away"};
 
     for (auto _ : state) {
         objects[0]->ManipulateStringRef(a);
@@ -169,7 +169,7 @@ static void CallManipulateStringRefFunctionDispatcher(benchmark::State &state)
 {
     dispatcher::attach<ManipulateStringRef>([](const std::string &message) { bm::DoNotOptimize(message.size()); });
     const std::string a{
-        "Hello this is a long string, really long string. Let's make sure it is too long to be optinized away"};
+        "Hello this is a long string, really long string. Let's make sure it is too long to be optimized away"};
     for (auto _ : state) {
         dispatcher::call<ManipulateStringRef>(a);
     }
