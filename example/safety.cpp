@@ -30,14 +30,14 @@ int main()
         std::cout << e.what() << std::endl;
     }
 
-    // You can also catch all no handler exception
+    // You can also catch all no handler exceptions
     try {
         dispatcher::call<Addition>(4.0f, 3.5f);
     } catch (const dispatcher::DispatcherException &e) {
         std::cout << e.what() << std::endl;
     }
 
-    // Will not compile due when the Attach function signature does not correspond
+    // Will not compile when the Attach function signature does not correspond
     // dispatcher::attach<Addition>([](float a, float b) -> std::string
     //                                   { return std::string{"Hello world"}; });
 
